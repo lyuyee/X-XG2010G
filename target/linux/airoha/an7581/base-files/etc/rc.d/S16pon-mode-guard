@@ -1,0 +1,86 @@
+#!/bin/sh
+# PON 模式引导守卫（PON mode boot guard）
+#
+# 为什么需要它
+# ------------
+# 把 PON 制式切成 EPON 1G（选项 epon-1g）后断电冷启动，设备会卡在引导阶段、
+# 被硬件 watchdog 反复复位，怎么等都不进系统，只能进 U-Boot 重刷。
+# GPON / XG-PON / XGS-PON / 10G-EPON 都没有这个问题，故障因此集中在 EPON 1G
+# 的冷启动初始化（MAC/前端 BOSA 的就绪时序）上：那是内核里 airoha-xpon 驱动
+# 的路径，卡住的是内核线程，用户态没有任何可以插手的地方 —— 等到脚本能跑，
+# 系统已经被复位了。
+#
+# 能做而且必须做的是「可自愈」：每次引导先给尝试计数加一，系统正常起来 150 秒
+# 后清零；连续 4 次没能走完引导，就认定上一次改出来的制式起不来，自动把
+# /etc/config/pon 的 mode 换成另一个保守制式（默认 xgpon），让设备自己恢复
+# 开机，不必再进 U-Boot。回退会同时写 /etc/pon-mode-guard.log 与 syslog，
+# 事后可以查到底是哪个制式把机器弄挂的。
+#
+# 为什么放在 /etc/rc.d 而不是 /etc/init.d
+# ---------------------------------------
+# 1) 顺序：必须在 S18 的 pon.init 之前跑，否则 mode 已经被应用过了，
+#    回退对当次引导无效。rcS 按 rc.d 里的文件名顺序执行，S16 早于 S18。
+# 2) 可执行位：本仓库是从 Windows 导出的，git 里没有可执行位，镜像构建
+#    也不会替 target base-files 里的脚本补 chmod；/etc/init.d 下的脚本
+#    需要 rc.d 软链接才会被拉起，而软链接同样要额外一步。rc.d 里这份是
+#    普通文件，由 rcS 直接执行（调用时带 boot 参数，这里忽略）。
+
+STATE=/etc/pon-mode-guard.attempts
+# 连续几次引导没走完就回退。4 次 ≈ 3 分钟，正常情况下不可能误判，
+# 又足够快地把设备救回来。
+MAX_ATTEMPTS=4
+# 起来多久算「这次引导成功了」。要大于 watchdog 复位周期，
+# 小于用户手动连续断电的耐心。
+ACK_DELAY=150
+FALLBACK=xgpon
+
+log() {
+	logger -t pon-guard -p daemon.notice "$*"
+	echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >>/etc/pon-mode-guard.log
+}
+
+pon_mode() {
+	uci -q get pon.@xpon[0].mode 2>/dev/null
+}
+
+set_pon_mode() {
+	uci -q set "pon.@xpon[0].mode=$1" || return 1
+	uci -q commit pon
+}
+
+case "$1" in
+	stop | shutdown)
+		exit 0
+		;;
+esac
+
+attempt=$(cat "$STATE" 2>/dev/null)
+case "$attempt" in
+	'' | *[!0-9]*)
+		attempt=0
+		;;
+esac
+attempt=$((attempt + 1))
+echo "$attempt" >"$STATE"
+
+current=$(pon_mode)
+
+if [ "$attempt" -ge "$MAX_ATTEMPTS" ]; then
+	# 回退目标必须和当前制式不同，否则等于什么都没做。
+	target=$FALLBACK
+	[ "$current" = "$target" ] && target=gpon
+	if set_pon_mode "$target"; then
+		echo "$current" >/etc/pon-mode-guard.reverted
+		log "连续 ${attempt} 次启动未走完引导，PON 模式 ${current:-未知} 已回退为 ${target}"
+	fi
+	echo 0 >"$STATE"
+fi
+
+# 引导扫描结束后再等 ACK_DELAY：这段时间内没被复位，就算这次引导成功，
+# 把计数清零，下一次引导重新从 1 开始。
+(
+	sleep "$ACK_DELAY"
+	echo 0 >"$STATE"
+) &
+
+exit 0
