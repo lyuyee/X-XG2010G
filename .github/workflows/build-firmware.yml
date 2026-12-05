@@ -112,7 +112,10 @@ jobs:
           bash scripts/set-build-version.sh .config
           bash scripts/check-distfeeds.sh
           bash scripts/check-gemtek-profile-isolation.sh --config .config
-          grep -q '^CONFIG_VERSION_DIST="ImmortalWrt naoki66 ' .config
+          # set-build-version.sh 统一生成发行版名 "ImmortalWrt Xm <设备型号>"；
+          # 厂商前缀 naoki66 已在 0475534a 改为 Xm，此处断言随之更新，
+          # 并顺带校验设备型号确实进了发行版名。
+          grep -q "^CONFIG_VERSION_DIST=\"ImmortalWrt Xm ${{ steps.version.outputs.device_model }}\"" .config
           grep -q "^CONFIG_VERSION_PRODUCT=\"${{ steps.version.outputs.device_model }}\"" .config
           grep -q '^CONFIG_VERSION_NUMBER="' .config
           grep -E 'CONFIG_(IMAGEOPT|EXTRA_IMAGE_NAME|VERSIONOPT|VERSION_DIST|VERSION_PRODUCT|VERSION_NUMBER|VERSION_CODE|VERSION_FILENAMES|VERSION_CODE_FILENAMES)[= ]' .config
