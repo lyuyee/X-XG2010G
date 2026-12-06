@@ -93,6 +93,25 @@ jobs:
           ./scripts/feeds install -a
           bash scripts/fix-stale-golang-host.sh
 
+      - name: Restore executable bits
+        run: |
+          # 本仓库的 git tree 历史上被 GitHub API 重建过，100755 全部被抹成 100644。
+          # /bin/config_generate、/sbin/ifup、/etc/init.d/* 这类脚本一旦丢掉 x 位，
+          # 内核照样起来，但板级配置生成和 init 脚本会 Permission denied，表现为开机即死
+          # （串口上只有 /etc/preinit: line 96: /bin/board_detect: Permission denied）。
+          # 这里按 shebang 精确恢复，避免把 json、.so 之类数据文件误标成可执行。
+          git grep -Il --null '^#!' -- . | xargs -0 -r chmod +x
+          if [ -d feeds ]; then
+            find feeds -type f -size -2M -exec grep -Il '^#!' {} + 2>/dev/null | xargs -r chmod +x || true
+          fi
+          for f in package/base-files/files/bin/config_generate \
+                   package/base-files/files/bin/board_detect \
+                   package/base-files/files/etc/preinit \
+                   package/base-files/files/etc/rc.common \
+                   package/network/config/netifd/files/etc/init.d/network; do
+            [ -x "$f" ] || { echo "still not executable: $f" >&2; exit 1; }
+          done
+
       - name: Select feed providers
         run: FEED_PATCHES_STRICT=1 bash scripts/select-feed-providers.sh
 
