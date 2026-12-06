@@ -1,0 +1,174 @@
+diff --git a/airoha-xpon/src/airoha-xpon-epon.c b/airoha-xpon/src/airoha-xpon-epon.c
+index 8e9295c..95965fc 100644
+--- a/airoha-xpon/src/airoha-xpon-epon.c
++++ b/airoha-xpon/src/airoha-xpon-epon.c
+@@ -564,19 +564,36 @@ static int airoha_xpon_epon_start_1g_rx(struct airoha_xpon *xpon, bool retrain)
+ {
+ 	int ret;
+ 
++	pr_info("EP1G: 1g_rx: enter retrain=%d\n", retrain);
++
++	pr_info("EP1G: 1g_rx: write gepon int_enable(0x5f0)=0\n");
+ 	airoha_pon_phy_write(xpon, AIROHA_GEPON_INT_ENABLE, 0);
++	pr_info("EP1G: 1g_rx: gepon int_enable done\n");
++
++	pr_info("EP1G: 1g_rx: rmw physet10(0x124) clear gpon_mode\n");
+ 	airoha_pon_phy_update_bits(xpon, AIROHA_GEPON_PHYSET10,
+ 	                           AIROHA_GEPON_GPON_MODE, 0);
++	pr_info("EP1G: 1g_rx: physet10 done, now=0x%08x\n",
++	        airoha_pon_phy_read(xpon, AIROHA_GEPON_PHYSET10));
++
++	pr_info("EP1G: 1g_rx: write xpon_setting(0x138)=0x%08x\n",
++	        xpon->frontend_link.gepon_xpon_setting);
+ 	airoha_pon_phy_write(xpon, AIROHA_GEPON_XPON_SETTING,
+ 	                     xpon->frontend_link.gepon_xpon_setting);
++	pr_info("EP1G: 1g_rx: xpon_setting done, now=0x%08x\n",
++	        airoha_pon_phy_read(xpon, AIROHA_GEPON_XPON_SETTING));
+ 
+ 	if (retrain) {
++		pr_info("EP1G: 1g_rx: retrain_rx enter\n");
+ 		ret = airoha_pcs_pon_retrain_rx(xpon->pcs);
++		pr_info("EP1G: 1g_rx: retrain_rx returned %d\n", ret);
+ 	} else {
++		pr_info("EP1G: 1g_rx: config_rx enter\n");
+ 		ret = airoha_pcs_pon_config_rx(
+ 			xpon->pcs, AIROHA_PCS_PON_MODE_EPON_1G,
+ 			xpon->frontend_link.pma_xpon_setting0,
+ 			xpon->frontend_link.pma_xpon_setting1);
++		pr_info("EP1G: 1g_rx: config_rx returned %d\n", ret);
+ 		if (!ret) {
+ 			xpon->pcs_profile = AIROHA_PCS_PON_MODE_EPON_1G;
+ 			xpon->pcs_profile_valid = true;
+@@ -585,9 +602,11 @@ static int airoha_xpon_epon_start_1g_rx(struct airoha_xpon *xpon, bool retrain)
+ 	if (ret)
+ 		return ret;
+ 
++	pr_info("EP1G: 1g_rx: enabling rx interrupts\n");
+ 	airoha_pon_phy_write(xpon, AIROHA_GEPON_INT_CLEAR, U32_MAX);
+ 	airoha_pon_phy_write(xpon, AIROHA_GEPON_INT_ENABLE,
+ 	                     AIROHA_GEPON_INT_RX_MASK);
++	pr_info("EP1G: 1g_rx: rx interrupts enabled\n");
+ 
+ 	xpon->epon.pcs_synced = false;
+ 	xpon->epon.sync_loss_since = 0;
+@@ -676,15 +695,23 @@ void airoha_xpon_epon_stop_rx(struct airoha_xpon *xpon)
+ 
+ void airoha_xpon_epon_mask_irqs(struct airoha_xpon *xpon)
+ {
++	pr_info("EP1G: mask_irqs: enter is_1g=%d\n", airoha_xpon_epon_is_1g(xpon));
+ 	airoha_epon_write(xpon, AIROHA_EPON_INT_ENABLE, 0);
++	pr_info("EP1G: mask_irqs: epon int_enable0 done\n");
+ 	airoha_epon_write(xpon, AIROHA_EPON_INT_ENABLE2, 0);
++	pr_info("EP1G: mask_irqs: epon int_enable2 done\n");
+ 	airoha_epon_write(xpon, AIROHA_EPON_INT_ENABLE3, 0);
+-	if (airoha_xpon_epon_is_1g(xpon))
++	pr_info("EP1G: mask_irqs: epon int_enable3 done\n");
++	if (airoha_xpon_epon_is_1g(xpon)) {
+ 		airoha_pon_phy_write(xpon, AIROHA_GEPON_INT_ENABLE, 0);
+-	else
++		pr_info("EP1G: mask_irqs: gepon int_enable(0x5f0)=0 done\n");
++	} else {
+ 		airoha_pon_phy_write(xpon, AIROHA_XEPON_PCS_INT_ENABLE, 0);
++		pr_info("EP1G: mask_irqs: xepon pcs int_enable done\n");
++	}
+ 	atomic_set(&xpon->epon.pending_events, 0);
+ 	atomic_set(&xpon->epon.pending_error_events, 0);
++	pr_info("EP1G: mask_irqs: done\n");
+ }
+ 
+ bool airoha_xpon_epon_los(struct airoha_xpon *xpon)
+diff --git a/airoha-xpon/src/airoha-xpon-main.c b/airoha-xpon/src/airoha-xpon-main.c
+index cd3da77..b17ac9c 100644
+--- a/airoha-xpon/src/airoha-xpon-main.c
++++ b/airoha-xpon/src/airoha-xpon-main.c
+@@ -108,27 +108,46 @@ static int airoha_xpon_prepare_frontend_locked(struct airoha_xpon *xpon)
+ 	const struct airoha_xpon_proto_ops *ops;
+ 	int ret;
+ 
++	pr_info("EP1G: prepare: enter mode=%d\n", xpon->active_mode);
++
+ 	mode = airoha_xpon_mode_info(xpon->active_mode);
+ 	if (!mode || !mode->mac_supported)
+ 		return -EOPNOTSUPP;
+ 
++	pr_info("EP1G: prepare: mode lookup ok, frontend_mode=%d\n",
++	        mode->frontend_mode);
++
+ 	/* 离开 EPON 后，释放 EPON logic reset（SCU SSR3[10]）。
+ 	 * epon_stop_rx 会置位该位，若不清除，PON MAC 寄存器域无响应，
+ 	 * 写 XG-PON MAC 的 INT_ENABLE 会卡死 CPU 并触发硬件看门狗复位。
+ 	 */
+ 	if (xpon->scu)
+ 		regmap_clear_bits(xpon->scu, 0x94, BIT(10));
++
++	pr_info("EP1G: prepare: scu ssr3 bit10 cleared\n");
++
+ 	ret = airoha_pon_frontend_set_tx_enable(xpon->frontend, false);
+ 	if (ret)
+ 		return ret;
++
++	pr_info("EP1G: prepare: tx disabled\n");
++
+ 	ret = airoha_pon_frontend_get_link_config(
+ 		xpon->frontend, mode->frontend_mode, &xpon->frontend_link);
+ 	if (ret)
+ 		return ret;
++
++	pr_info("EP1G: prepare: link config ok, gepon_setting=0x%08x pma0=0x%08x pma1=0x%08x\n",
++	        xpon->frontend_link.gepon_xpon_setting,
++	        xpon->frontend_link.pma_xpon_setting0,
++	        xpon->frontend_link.pma_xpon_setting1);
++
+ 	ret = airoha_pon_frontend_prepare(xpon->frontend, mode->frontend_mode);
+ 	if (ret)
+ 		return ret;
+ 
++	pr_info("EP1G: prepare: frontend prepare done\n");
++
+ 	ops = airoha_xpon_proto(xpon);
+ 	if (!ops)
+ 		return -EOPNOTSUPP;
+@@ -136,9 +155,13 @@ static int airoha_xpon_prepare_frontend_locked(struct airoha_xpon *xpon)
+ 	if (ops->mask_irqs)
+ 		ops->mask_irqs(xpon);
+ 
++	pr_info("EP1G: prepare: irqs masked\n");
++
+ 	if (ops->prepare)
+ 		return ops->prepare(xpon);
+ 
++	pr_info("EP1G: prepare: done\n");
++
+ 	xpon->lifecycle = AIROHA_XPON_WAIT_OPTICAL_SIGNAL;
+ 	return 0;
+ }
+@@ -170,6 +193,9 @@ static void airoha_xpon_start_work(struct work_struct *work)
+ 	bool start_monitor = false;
+ 	int ret;
+ 
++	pr_info("EP1G: start_work: enter lifecycle=%d mode=%d\n",
++	        xpon->lifecycle, xpon->active_mode);
++
+ 	mutex_lock(&xpon->state_lock);
+ 	if (xpon->stopping)
+ 		goto out_unlock;
+@@ -179,6 +205,9 @@ static void airoha_xpon_start_work(struct work_struct *work)
+ 
+ 	xpon->last_start_error = 0;
+ 	ret = airoha_xpon_prepare_frontend_locked(xpon);
++
++	pr_info("EP1G: start_work: prepare returned %d\n", ret);
++
+ 	if (ret) {
+ 		xpon->last_start_error = ret;
+ 		xpon->lifecycle = AIROHA_XPON_ERROR;
+@@ -187,7 +216,9 @@ static void airoha_xpon_start_work(struct work_struct *work)
+ 		/*
+ 		 * PMA and digital PHY initialization precede LOS/RX_RDY polling.
+ 		 */
++		pr_info("EP1G: start_work: activate_rx enter\n");
+ 		ret = airoha_xpon_activate_rx_locked(xpon);
++		pr_info("EP1G: start_work: activate_rx returned %d\n", ret);
+ 		if (ret) {
+ 			xpon->last_start_error = ret;
+ 			xpon->lifecycle = AIROHA_XPON_ERROR;
