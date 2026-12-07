@@ -1,0 +1,75 @@
+--- a/drivers/net/pcs/airoha/pcs-an7581.c
++++ b/drivers/net/pcs/airoha/pcs-an7581.c
+@@ -3174,13 +3174,15 @@
+ 
+ 	priv->pon_last_error = 0;
+ 	priv->pon_calibration_runs++;
+ 	an7581_pcs_pon_set_stage(priv, AN7581_PON_STAGE_STATIC);
++	pr_info("PON: stage static\n");
+ 	ret = an7581_pcs_pon_xgpon_static(priv, index);
+ 	if (ret)
+ 		goto fail;
+ 	an7581_pcs_pon_apply_impedance_defaults(priv, index);
+ 
++	pr_info("PON: stage rx_preset/tdc_off/rx_on\n");
+ 	/* FIRST_PLUG_IN starts with preset, TDC off, RX_on, PrCal, and L2R. */
+ 	ret = an7581_pcs_pon_apply_fields(priv, index,
+ 					  an7581_xgpon_rx_preset,
+ 					  ARRAY_SIZE(an7581_xgpon_rx_preset));
+@@ -3196,29 +3198,39 @@
+ 		regmap_update_bits(priv->pcs_pma[index], 0x88c, GENMASK(1, 0), 3);
+ 		regmap_update_bits(priv->pcs_ana, 0x0d4, GENMASK(15, 0), 0x18b0);
+ 	}
+ 	an7581_pcs_pon_set_stage(priv, AN7581_PON_STAGE_PRCAL);
++	pr_info("PON: stage prcal\n");
+ 	prcal_ret = an7581_pcs_pon_xgpon_prcal(priv, index);
+ 	if (prcal_ret)
+ 		priv->pon_last_error = prcal_ret;
++	pr_info("PON: stage l2r (prcal=%d)\n", prcal_ret);
+ 	an7581_pcs_pon_l2r(priv, index);
+ 
+ 	an7581_pcs_pon_set_stage(priv, AN7581_PON_STAGE_OSCAL);
++	pr_info("PON: stage oscal\n");
+ 	an7581_pcs_pon_oscal(priv, index);
+ 	an7581_pcs_pon_set_stage(priv, AN7581_PON_STAGE_PICAL);
++	pr_info("PON: stage pical\n");
+ 	an7581_pcs_pon_pical(priv, index);
+ 	an7581_pcs_pon_set_stage(priv, AN7581_PON_STAGE_PDOS);
++	pr_info("PON: stage pdos\n");
+ 	an7581_pcs_pon_pdos(priv, index);
+ 	an7581_pcs_pon_set_stage(priv, AN7581_PON_STAGE_FEOS);
++	pr_info("PON: stage feos\n");
+ 	an7581_pcs_pon_feos(priv, index);
+ 	an7581_pcs_pon_set_stage(priv, AN7581_PON_STAGE_SDCAL);
++	pr_info("PON: stage sdcal\n");
+ 	an7581_pcs_pon_sdcal(priv, index);
++	pr_info("PON: stage phy_status/full_reset\n");
+ 	an7581_pcs_pon_phy_status(priv, index);
+ 	an7581_pcs_pon_full_reset(priv, index);
++	pr_info("PON: stage l2d/eo_scan\n");
+ 	an7581_pcs_pon_l2d(priv, index);
+ 	an7581_pcs_pon_set_stage(priv, AN7581_PON_STAGE_EO_SCAN);
+ 	an7581_pcs_pon_eo_scan(priv, index);
+ 	an7581_pcs_pon_set_stage(priv, AN7581_PON_STAGE_TDC);
++	pr_info("PON: stage tdc_on/rx_ready\n");
+ 	an7581_pcs_pon_tdc_on(priv, index);
+ 	an7581_pcs_pon_set_stage(priv, AN7581_PON_STAGE_RX_READY);
+ 	an7581_pcs_pon_rx_ready(priv, index);
+ 	an7581_pcs_pon_normal_data(priv, index);
+@@ -3247,13 +3259,16 @@
+ 	    interface != PHY_INTERFACE_MODE_10GBASER)
+ 		return -EOPNOTSUPP;
+ 
+ 	/* PLUG_IN reuses the PrCal and EO values from FIRST_PLUG_IN. */
++	pr_info("PON: plug_in full_reset/l2d\n");
+ 	an7581_pcs_pon_full_reset(priv, index);
+ 	an7581_pcs_pon_l2d(priv, index);
+ 	an7581_pcs_pon_set_stage(priv, AN7581_PON_STAGE_TDC);
++	pr_info("PON: plug_in tdc_on/txpll_on\n");
+ 	an7581_pcs_pon_tdc_on(priv, index);
+ 	an7581_pcs_pon_txpll_on(priv, index);
++	pr_info("PON: plug_in rx_ready\n");
+ 	an7581_pcs_pon_rx_ready(priv, index);
+ 	an7581_pcs_pon_phy_status(priv, index);
+ 	an7581_pcs_pon_normal_data(priv, index);
+ 	an7581_pcs_pon_set_stage(priv, AN7581_PON_STAGE_RX_READY);

@@ -30,6 +30,9 @@ jobs:
   build:
     # Pin the runner image: ubuntu-latest migrates to Ubuntu 26 from 2026-10-19
     runs-on: ubuntu-24.04
+    # 默认 job 上限是 360 分钟；上一次全量构建跑了 359.6 分钟，只差 24 秒，
+    # 换到稍慢的 runner 就会被静默砍掉。显式放宽到 480 分钟。
+    timeout-minutes: 480
     permissions:
       contents: write
     steps:
