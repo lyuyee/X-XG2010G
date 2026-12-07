@@ -93,7 +93,12 @@ jobs:
           fi
           echo "LINUX_DIR=$LINUX"
 
-          TARGET_BUILD=1 make -C target/linux/airoha \
+          # 必须把 TOPDIR 传进去：target/linux/airoha/Makefile 第一行就
+          # include $(TOPDIR)/rules.mk，rules.mk:156 再由它算出
+          # INCLUDE_DIR。平时这里是顶层 Makefile 导出的环境变量
+          # （Makefile:5/9），直接 make -C 就没有，于是报
+          #   Makefile:11: /target.mk: No such file or directory
+          TOPDIR="$PWD" TARGET_BUILD=1 make -C target/linux/airoha \
             "$PWD/$LINUX/.modules" -j"$(nproc)" 2>&1 | tail -60
 
           test -f "$LINUX/.config" || { echo "kernel .config missing" >&2; exit 1; }
