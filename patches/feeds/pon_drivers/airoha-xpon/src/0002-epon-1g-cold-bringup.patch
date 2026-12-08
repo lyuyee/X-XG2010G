@@ -2,10 +2,15 @@ diff --git a/airoha-xpon/src/airoha-xpon-epon.c b/airoha-xpon/src/airoha-xpon-ep
 index 8e9295c..9356af2 100644
 --- a/airoha-xpon/src/airoha-xpon-epon.c
 +++ b/airoha-xpon/src/airoha-xpon-epon.c
-@@ -564,19 +564,38 @@ static int airoha_xpon_epon_start_1g_rx(struct airoha_xpon *xpon, bool retrain)
+@@ -564,19 +564,43 @@ static int airoha_xpon_epon_start_1g_rx(struct airoha_xpon *xpon, bool retrain)
  {
  	int ret;
  
++	/*
++	 * EPON 1G 的 RX 接口是 SGMII，而 PCS 的 plug_in 只放行 10GBASER，
++	 * retrain 必然返回 -EOPNOTSUPP；1G 档一律走完整 config_rx。
++	 */
++	retrain = false;
 -	airoha_pon_phy_write(xpon, AIROHA_GEPON_INT_ENABLE, 0);
 +	pr_info("EP1G: 1g_rx: enter retrain=%d\n", retrain);
 +
@@ -42,7 +47,7 @@ index 8e9295c..9356af2 100644
  		if (!ret) {
  			xpon->pcs_profile = AIROHA_PCS_PON_MODE_EPON_1G;
  			xpon->pcs_profile_valid = true;
-@@ -585,9 +604,11 @@ static int airoha_xpon_epon_start_1g_rx(struct airoha_xpon *xpon, bool retrain)
+@@ -585,9 +609,11 @@ static int airoha_xpon_epon_start_1g_rx(struct airoha_xpon *xpon, bool retrain)
  	if (ret)
  		return ret;
  
@@ -54,7 +59,7 @@ index 8e9295c..9356af2 100644
  
  	xpon->epon.pcs_synced = false;
  	xpon->epon.sync_loss_since = 0;
-@@ -676,15 +697,35 @@ void airoha_xpon_epon_stop_rx(struct airoha_xpon *xpon)
+@@ -676,15 +702,35 @@ void airoha_xpon_epon_stop_rx(struct airoha_xpon *xpon)
  
  void airoha_xpon_epon_mask_irqs(struct airoha_xpon *xpon)
  {
