@@ -64,6 +64,22 @@ jobs:
         run: |
           make package/feeds/pon_drivers/airoha-xpon/download V=s -j1 2>&1 | tail -30
 
+      - name: Build cross toolchain
+        run: |
+          # 内核编译要用 aarch64-openwrt-linux-musl-gcc，它由 toolchain/ 阶段
+          # 生成到 staging_dir/toolchain-*/bin/。`make tools/install` 只构建
+          # host 工具（sed/tar/patch/…），不含交叉编译器；缺它时内核自己的
+          # make 会直接报：
+          #   scripts/Kconfig.include:40: C compiler
+          #   'aarch64-openwrt-linux-musl-gcc' not found
+          #   后面 .modules 连带失败。
+          # 在 GitHub runner 上约 25-35 分钟（binutils + gcc 两阶段 + musl）。
+          set -o pipefail
+          make toolchain/install -j"$(nproc)" BUILD_LOG=1 2>&1 | tail -30
+          ls -d staging_dir/toolchain-*/bin >/dev/null || {
+            echo "cross toolchain missing under staging_dir:" >&2
+            ls -d staging_dir/* 2>/dev/null | head; exit 1; }
+
       - name: Build kernel for kmod
         run: |
           # airoha-pon-frontends 是 KernelPackage，它的 .built 依赖
