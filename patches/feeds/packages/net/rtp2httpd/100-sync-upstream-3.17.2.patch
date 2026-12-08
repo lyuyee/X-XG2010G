@@ -167,10 +167,10 @@ index 5eb9eb8..a5cbbf2 100644
 +	# option ffmpeg_args '-hwaccel none'
 +	# option video_snapshot '0'
 diff --git a/net/rtp2httpd/files/rtp2httpd.init b/net/rtp2httpd/files/rtp2httpd.init
-index 8162601..510af94 100644
+index 8162601..0b412a2 100644
 --- a/net/rtp2httpd/files/rtp2httpd.init
 +++ b/net/rtp2httpd/files/rtp2httpd.init
-@@ -3,132 +3,126 @@
+@@ -3,132 +3,135 @@
  START=99
  USE_PROCD=1
  
@@ -325,6 +325,13 @@ index 8162601..510af94 100644
 +  config_get_bool aux "$cfg" 'disabled' '0'
 +  [ "$aux" = 1 ] && return 1
 +
++  # 兼容 3.17.2 之前的 UCI 模板：那套模板用 enabled 而不是 disabled，
++  # section type 也是 instance。sysupgrade 保留 /etc/config/rtp2httpd
++  # 时旧配置会原样留下，这里按 enabled 的值决定是否启动，免得升级后
++  # 服务静默不起来。
++  config_get legacy_enabled "$cfg" 'enabled' ''
++  [ -n "$legacy_enabled" ] && { [ "$legacy_enabled" = "1" ] || return 1; }
++
 +  config_get_bool use_config_file "$cfg" 'use_config_file' '0'
 +
 +  procd_open_instance
@@ -413,4 +420,6 @@ index 8162601..510af94 100644
 +start_service() {
 +  config_load rtp2httpd
 +  config_foreach start_instance rtp2httpd
++  # 旧模板的 section type 是 instance，同样兜一下。
++  config_foreach start_instance instance
  }
