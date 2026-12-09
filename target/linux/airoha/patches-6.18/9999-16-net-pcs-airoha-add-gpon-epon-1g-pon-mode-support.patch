@@ -7,6 +7,12 @@ GPON 下行 2.48832G、EPON 1G 下行 1.25G。SerDes 的 2500BASEX/SGMII
 2. pcs-an7581.c: first_plug 放行 2500BASEX/SGMII（10G 三档不变）
 3. pcs-an7581.c: TXPLL 频率字按 1/4、1/8 推算（0x01fdaaa2 / 0x00fed555），
    实测两种速率 PLL 均锁定（PrCal lock=1、calibration_error=0）
+4. pcs-an7581.c: first_plug 在进入 static 之前按真实接口重跑
+   tx_bringup/rx_bringup。此前 CDR 的速率参数只在 pcs_enable 阶段按
+   phylink 的 10G 接口配过一次，config_rx 只改 port->interface，于是
+   EPON 1G 一直用 10G 的 dig_reserve_0=0x100、phyck_div=0x42、osr=0 去锁
+   1.25G，FreqDet 不锁、码字计数为 0、GEPON 块始终 LOS=1。
+   现场实测 rx_mode_raw=0x00000100 即该缺陷的直接证据。
 ---
 --- a/drivers/net/pcs/airoha/pcs-airoha-common.c
 +++ b/drivers/net/pcs/airoha/pcs-airoha-common.c
@@ -66,7 +72,7 @@ GPON 下行 2.48832G、EPON 1G 下行 1.25G。SerDes 的 2500BASEX/SGMII
  		/* XPON_TX(Sync_XGSPON) uses a 16-bit bus and 9.95328G upstream clock. */
  		regmap_update_bits(pma, 0x77c, GENMASK(19, 16), 5 << 16);
  		regmap_update_bits(pma, 0x784, GENMASK(1, 0), 2);
-@@ -3168,7 +3185,16 @@
+@@ -3168,7 +3185,28 @@
  	 */
  	if (priv->data->port_type != AIROHA_PCS_PON)
  		return -EOPNOTSUPP;
@@ -83,4 +89,16 @@ GPON 下行 2.48832G、EPON 1G 下行 1.25G。SerDes 的 2500BASEX/SGMII
 +	    interface != PHY_INTERFACE_MODE_SGMII)
  		return -EOPNOTSUPP;
  
++	/*
++	 * phya_bringup() 在 pcs_enable 阶段按 phylink 传入的 10G 接口配好了
++	 * CDR，那时还不知道线路上是 1.25G/2.5G。config_rx() 只更新了
++	 * port->interface，而 first_plug 历来不做速率配置，于是 EPON 1G 用
++	 * 10G 的 CDR 参数去锁 1.25G：rx_mode_raw 停在 0x100（10GBASER 的
++	 * dig_reserve_0），FreqDet 永远不锁、一个码字也解不出来。这里按真实
++	 * 接口把 TX/RX 的速率相关寄存器重配一遍。10G 三档保持原路径不变。
++	 */
++	if (interface != PHY_INTERFACE_MODE_10GBASER) {
++		an7581_pcs_tx_bringup(priv, index, interface);
++		an7581_pcs_rx_bringup(priv, index, interface);
++	}
  	priv->pon_last_error = 0;
