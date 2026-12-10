@@ -7,12 +7,15 @@ GPON 下行 2.48832G、EPON 1G 下行 1.25G。SerDes 的 2500BASEX/SGMII
 2. pcs-an7581.c: first_plug 放行 2500BASEX/SGMII（10G 三档不变）
 3. pcs-an7581.c: TXPLL 频率字按 1/4、1/8 推算（0x01fdaaa2 / 0x00fed555），
    实测两种速率 PLL 均锁定（PrCal lock=1、calibration_error=0）
-4. pcs-an7581.c: first_plug 在进入 static 之前按真实接口重跑
-   tx_bringup/rx_bringup。此前 CDR 的速率参数只在 pcs_enable 阶段按
-   phylink 的 10G 接口配过一次，config_rx 只改 port->interface，于是
-   EPON 1G 一直用 10G 的 dig_reserve_0=0x100、phyck_div=0x42、osr=0 去锁
-   1.25G，FreqDet 不锁、码字计数为 0、GEPON 块始终 LOS=1。
-   现场实测 rx_mode_raw=0x00000100 即该缺陷的直接证据。
+4. pcs-an7581.c: first_plug 在 xgpon_static 之后按真实接口重跑
+   tx_bringup/rx_bringup，并打印 DIG_RESERVE_0 便于现场判读。
+   速率重配的位置不能放在 static 之前：an7581_xgpon_* 模板里有一条
+   AN7581_PON_PMA(0x360, 31, 0, 0x100)，会把 DIG_RESERVE_0 无条件写回
+   10G 的 0x100。第一版补丁把它放在函数开头，重配结果立刻被这张表覆盖，
+   现场表现就是 rx_mode_raw 仍为 0x00000100。
+5. pcs-an7581.c: 显式把 DIG_RESERVE_0 写成 0x300（1.25G/2.5G 选择）。
+   an7581_pcs_rx_bringup() 本身不写这个寄存器，只能由这里补；否则它会
+   一直保持 XGPON 模板留下的 0x100。
 ---
 --- a/drivers/net/pcs/airoha/pcs-airoha-common.c
 +++ b/drivers/net/pcs/airoha/pcs-airoha-common.c
@@ -72,7 +75,17 @@ GPON 下行 2.48832G、EPON 1G 下行 1.25G。SerDes 的 2500BASEX/SGMII
  		/* XPON_TX(Sync_XGSPON) uses a 16-bit bus and 9.95328G upstream clock. */
  		regmap_update_bits(pma, 0x77c, GENMASK(19, 16), 5 << 16);
  		regmap_update_bits(pma, 0x784, GENMASK(1, 0), 2);
-@@ -3168,7 +3185,28 @@
+--- a/drivers/net/pcs/airoha/pcs-an7581.c
++++ b/drivers/net/pcs/airoha/pcs-an7581.c
+@@ -3160,6 +3160,7 @@
+ {
+ 	struct regmap *pma = priv->pcs_pma[index];
+ 	u32 freqdet;
++	u32 rate_mode;
+ 	int prcal_ret;
+ 	int ret;
+ 
+@@ -3169,7 +3170,16 @@
  	 */
  	if (priv->data->port_type != AIROHA_PCS_PON)
  		return -EOPNOTSUPP;
@@ -89,16 +102,28 @@ GPON 下行 2.48832G、EPON 1G 下行 1.25G。SerDes 的 2500BASEX/SGMII
 +	    interface != PHY_INTERFACE_MODE_SGMII)
  		return -EOPNOTSUPP;
  
+ 	priv->pon_last_error = 0;
+@@ -3179,6 +3189,23 @@
+ 	ret = an7581_pcs_pon_xgpon_static(priv, index);
+ 	if (ret)
+ 		goto fail;
 +	/*
-+	 * phya_bringup() 在 pcs_enable 阶段按 phylink 传入的 10G 接口配好了
-+	 * CDR，那时还不知道线路上是 1.25G/2.5G。config_rx() 只更新了
-+	 * port->interface，而 first_plug 历来不做速率配置，于是 EPON 1G 用
-+	 * 10G 的 CDR 参数去锁 1.25G：rx_mode_raw 停在 0x100（10GBASER 的
-+	 * dig_reserve_0），FreqDet 永远不锁、一个码字也解不出来。这里按真实
-+	 * 接口把 TX/RX 的速率相关寄存器重配一遍。10G 三档保持原路径不变。
++	 * xgpon_static 里的 PMA 模板把 DIG_RESERVE_0(0x360) 固定写成 0x100
++	 * （10G 速率参数），因此速率重配必须放在这张表之后，否则会被覆盖。
 +	 */
 +	if (interface != PHY_INTERFACE_MODE_10GBASER) {
 +		an7581_pcs_tx_bringup(priv, index, interface);
 +		an7581_pcs_rx_bringup(priv, index, interface);
++		/*
++		 * an7581_pcs_rx_bringup() 不碰 DIG_RESERVE_0，而 XGPON 静态表把
++		 * 它固定成 0x100（10G 选择）；同类 SerDes 上 1.25G/2.5G 是 0x300。
++		 */
++		regmap_update_bits(pma, AIROHA_PCS_PMA_DIG_RESERVE_0,
++				   GENMASK(31, 0), 0x300);
++		regmap_read(pma, AIROHA_PCS_PMA_DIG_RESERVE_0, &rate_mode);
++		pr_info("PON: rate rebringup if=%d DIG_RESERVE_0=0x%08x\n",
++			interface, rate_mode);
 +	}
- 	priv->pon_last_error = 0;
+ 	an7581_pcs_pon_apply_impedance_defaults(priv, index);
+ 
+ 	pr_info("PON: stage rx_preset/tdc_off/rx_on\n");
