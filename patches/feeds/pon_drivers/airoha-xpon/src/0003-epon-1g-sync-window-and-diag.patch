@@ -1,0 +1,70 @@
+diff --git a/airoha-xpon/src/airoha-xpon-private.h b/airoha-xpon/src/airoha-xpon-private.h
+--- a/airoha-xpon/src/airoha-xpon-private.h
++++ b/airoha-xpon/src/airoha-xpon-private.h
+@@ -331,6 +331,12 @@
+ /* Allow 3500 ms for readiness or LOS recovery before another PMA reset. */
+ #define AIROHA_XPON_NO_SYNC_RECOVERY_MS 3500
+ /*
++ * 1G EPON 的 RX 频检需要连续窗口：实测每次 retrain 后频率字从目标值单调
++ * 漂走，4s 内偏离约 8%。首轮给 30s 宽限，之后放宽到 10s。
++ */
++#define AIROHA_XPON_EPON_1G_FIRST_SYNC_MS 30000
++#define AIROHA_XPON_EPON_1G_RECOVERY_MS   10000
++/*
+  * Every fifth recovery from attempt 2 also resets SCU; others reset PMA.
+  */
+ #define AIROHA_XPON_FULL_REINIT_PERIOD 5
+diff --git a/airoha-xpon/src/airoha-xpon-epon.c b/airoha-xpon/src/airoha-xpon-epon.c
+--- a/airoha-xpon/src/airoha-xpon-epon.c
++++ b/airoha-xpon/src/airoha-xpon-epon.c
+@@ -940,6 +940,7 @@
+ 	bool synced = airoha_xpon_epon_pcs_synced(xpon);
+ 	bool full_reinit;
+ 	unsigned long deadline;
++	unsigned int recovery_ms;
+ 	int ret;
+ 
+ 	if (xpon->epon.mpcp_state == AIROHA_EPON_MPCP_DENIED) {
+@@ -975,14 +976,41 @@
+ 	xpon->lifecycle = AIROHA_XPON_WAIT_LINE_SYNC;
+ 	if (!xpon->epon.sync_loss_since)
+ 		xpon->epon.sync_loss_since = jiffies;
++	/*
++	 * 3.5s 的重训周期与 1G 频检漂移穿窗的时间重合，会把刚要建立的跟踪
++	 * 踢掉（见文件头说明）。1G 档首轮给 30s，之后 10s；10G 档不变。
++	 */
++	recovery_ms = AIROHA_XPON_NO_SYNC_RECOVERY_MS;
++	if (airoha_xpon_epon_is_1g(xpon))
++		recovery_ms = xpon->epon.recovery_count ?
++			      AIROHA_XPON_EPON_1G_RECOVERY_MS :
++			      AIROHA_XPON_EPON_1G_FIRST_SYNC_MS;
+ 	deadline = xpon->epon.sync_loss_since +
+-	           msecs_to_jiffies(AIROHA_XPON_NO_SYNC_RECOVERY_MS);
++	           msecs_to_jiffies(recovery_ms);
+ 	if (time_before(jiffies, deadline)) {
+ 		if (time_before(deadline, jiffies + *delay))
+ 			*delay = deadline - jiffies;
+ 		return 0;
+ 	}
+ 
++	/* 1G 档在重训前留一份频检快照，便于看清漂移是否被窗口治住。 */
++	if (airoha_xpon_epon_is_1g(xpon)) {
++		struct airoha_pcs_pon_rx_status st = {};
++		u32 phy_sta, xpon_sta, all_cw, err_cw;
++
++		airoha_pcs_pon_get_rx_status(xpon->pcs, &st);
++		phy_sta = airoha_pon_phy_read(xpon, AIROHA_GEPON_PHYSTA1);
++		xpon_sta = airoha_pon_phy_read(xpon, AIROHA_GEPON_XPON_STA);
++		all_cw = airoha_pon_phy_read(xpon, AIROHA_GEPON_ALL_CODEWORDS);
++		err_cw = airoha_pon_phy_read(xpon,
++					     AIROHA_GEPON_ERROR_CODEWORDS);
++		dev_info(xpon->dev,
++			 "EP1G diag: rc=%u fl=0x%04x tgt=0x%04x lock=%d stage=%u runs=%u rxmode=0x%08x phy_sta=0x%08x sta=0x%08x cw=%u ecw=%u\n",
++			 xpon->epon.recovery_count, st.frequency_level,
++			 st.frequency_target, st.freqdet_locked,
++			 st.calibration_stage, st.calibration_runs,
++			 st.rx_mode_raw, phy_sta, xpon_sta, all_cw, err_cw);
++	}
+ 	airoha_xpon_epon_stop_rx(xpon);
+ 	xpon->epon.recovery_count++;
+ 	full_reinit = xpon->epon.recovery_count % 5 == 0;
