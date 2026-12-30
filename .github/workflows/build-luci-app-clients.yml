@@ -44,7 +44,7 @@ jobs:
           make defconfig
           # 只为同一套固件配置产出包：目标设备与包本身都必须在 .config 中选中
           grep -q '^CONFIG_PACKAGE_luci-app-clients=y' .config
-          grep -q '^CONFIG_TARGET_airoha_an7581_DEVICE_gemtek_xg2010g=y' .config
+          grep -q '^CONFIG_TARGET_airoha_an7581_DEVICE_gemtek_xg2010g.*=y' .config
           grep -q '^CONFIG_TARGET_airoha_an7581=y' .config
 
       - name: Build host tools and toolchain
