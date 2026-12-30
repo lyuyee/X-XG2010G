@@ -1,0 +1,81 @@
+name: Build luci-app-clients Package (SDK)
+
+on:
+  workflow_dispatch:
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download and extract ImmortalWrt SDK (airoha/an7581, aarch64_cortex-a53)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq zstd
+          URL="https://downloads.immortalwrt.org/snapshots/targets/airoha/an7581/immortalwrt-sdk-airoha-an7581_gcc-14.4.0_musl.Linux-x86_64.tar.zst"
+          curl -fL --retry 3 -o sdk.tar.zst "$URL"
+          ls -lh sdk.tar.zst
+          tar --zstd -xf sdk.tar.zst
+          SDK_DIR=$(ls -d immortalwrt-sdk-* | head -1)
+          echo "SDK_DIR=$PWD/$SDK_DIR" >> "$GITHUB_ENV"
+          echo "using $SDK_DIR"
+
+      - name: Add luci-app-airoha feed and install packages
+        shell: bash
+        working-directory: ${{ env.SDK_DIR }}
+        run: |
+          set -euo pipefail
+          echo 'src-git app_airoha https://github.com/naoki66/luci-app-airoha.git' >> feeds.conf.default
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+          test -e package/feeds/app_airoha/luci-app-clients/Makefile
+          grep -n 'PO\|LANG' package/feeds/app_airoha/luci-app-clients/Makefile | head -5 || true
+
+      - name: Configure for luci-app-clients only
+        shell: bash
+        working-directory: ${{ env.SDK_DIR }}
+        run: |
+          set -euo pipefail
+          printf 'CONFIG_PACKAGE_luci-app-clients=y\n' > .config
+          make defconfig
+          grep -q '^CONFIG_PACKAGE_luci-app-clients=y' .config
+          grep -E 'CONFIG_PACKAGE_luci-app-clients|CONFIG_PACKAGE_luci-base=|CONFIG_PACKAGE_ucode=' .config || true
+
+      - name: Compile luci-app-clients
+        shell: bash
+        working-directory: ${{ env.SDK_DIR }}
+        run: |
+          set -o pipefail
+          make package/feeds/app_airoha/luci-app-clients/compile V=s -j1 2>&1 | tee package.log
+
+      - name: Collect package
+        shell: bash
+        working-directory: ${{ env.SDK_DIR }}
+        run: |
+          mkdir -p ../out-pkg
+          find bin/packages -type f -name '*clients*.apk' -print -exec cp -v {} ../out-pkg/ \; || true
+          find bin/packages -type f -name '*clients*.ipk' -print -exec cp -v {} ../out-pkg/ \; || true
+          ls -la ../out-pkg ../bin/packages || true
+          sha256sum ../out-pkg/* || true
+
+      - name: On failure show log tail
+        if: failure()
+        shell: bash
+        working-directory: ${{ env.SDK_DIR }}
+        run: |
+          if [ -f package.log ]; then tail -100 package.log; fi
+
+      - name: Upload package
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: luci-app-clients-sdk
+          path: |
+            out-pkg/*
+            immortalwrt-sdk-*/package.log
+          retention-days: 14
+          if-no-files-found: warn
